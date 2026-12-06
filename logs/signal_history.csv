@@ -1,1 +1,2 @@
 logged_at_tw,bar_timestamp,session,strategy,action,action_detail,ref_price,stop_loss_pct,long_protection_price,short_protection_price,active_protection_price,ma20_exit_price,ma5,ma60,atr,triggered_price_alerts,reasons
+2026-12-06T17:42:49+08:00,2026-12-07T05:00:00+08:00,夜盤 (15:00-05:00),次策略加強版 (5/20/60MA三線同步 + 多空排列濾網 + ATR向上),空手觀望,空手狀態且未達進場門檻，建議空手觀望,40698.0,0.01,40291.02,41104.98,,40718.55,40674.6,41242.93,224.49,,20MA 下彎 (-1.10) | 收盤跌破 20MA ✓ | ATR(14) 向下/走平 ✗ (-1.04) | 5/20/60MA 未三線同步
