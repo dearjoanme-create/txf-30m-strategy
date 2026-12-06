@@ -1,0 +1,99 @@
+name: Record Manual Trade (輸入實單交易紀錄)
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "動作類型"
+        required: true
+        default: "買進做多"
+        type: choice
+        options:
+          - 買進做多
+          - 賣出做空
+          - 多單平倉
+          - 空單回補
+          - 交易筆記
+      contract_type:
+        description: "商品規格 (TMF=微台10元 / MTX=小台50元 / TXF=大台200元)"
+        required: true
+        default: "TMF"
+        type: choice
+        options:
+          - TMF
+          - MTX
+          - TXF
+      lots:
+        description: "口數"
+        required: true
+        default: "1"
+      order_price:
+        description: "下單進場價（平倉時留空會自動帶入上一筆開倉價；筆記可留空）"
+        required: false
+        default: ""
+      stop_loss_price:
+        description: "停損價（開倉時留空會自動依 1% 保護價計算）"
+        required: false
+        default: ""
+      exit_price:
+        description: "平倉成交價（多單平倉 / 空單回補時填寫）"
+        required: false
+        default: ""
+      note:
+        description: "交易備註 / 訊息紀錄（自由輸入心得或原因）"
+        required: false
+        default: ""
+      notify_discord:
+        description: "同時發送實單紀錄卡片到 Discord"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  record-trade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Record trade entry
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          STOP_LOSS_PCT: ${{ vars.STOP_LOSS_PCT || '0.01' }}
+        run: |
+          ARGS=(
+            --action "${{ inputs.action }}"
+            --contract-type "${{ inputs.contract_type }}"
+            --lots "${{ inputs.lots }}"
+            --order-price "${{ inputs.order_price }}"
+            --stop-loss-price "${{ inputs.stop_loss_price }}"
+            --exit-price "${{ inputs.exit_price }}"
+            --note "${{ inputs.note }}"
+          )
+          if [ "${{ inputs.notify_discord }}" = "true" ]; then
+            ARGS+=(--notify-discord)
+          fi
+          python record_trade.py "${ARGS[@]}"
+
+      - name: Commit logs/my_trades.csv
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add logs/my_trades.csv
+          git commit -m "chore(trades): record manual trade (${{ inputs.action }} ${{ inputs.contract_type }} x${{ inputs.lots }}) [skip ci]"
+          git pull --rebase --autostash origin main
+          git push origin main

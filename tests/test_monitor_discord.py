@@ -66,14 +66,16 @@ def test_monitor_buy_long_and_discord_card_layout():
     assert len(decision.triggered_price_alerts) == 1
 
     payload = build_discord_payload(decision)
-    # Top content & embed title MUST prominently show recommended action
+    # Top content & embed title MUST prominently show recommended action, order price, and stop-loss price
     assert ACTION_BUY_LONG in payload["content"]
+    assert "下單價格" in payload["content"]
+    assert "停損價格" in payload["content"]
     embed = payload["embeds"][0]
     assert ACTION_BUY_LONG in embed["title"]
     field_names = [f["name"] for f in embed["fields"]]
     assert any("建議執行動作" in n for n in field_names)
-    assert any("參考進場價" in n for n in field_names)
-    assert any("交易保護價" in n for n in field_names)
+    assert any("下單價格" in n for n in field_names)
+    assert any("停損價格" in n for n in field_names)
     assert any("20MA 出場價" in n for n in field_names)
     assert any("觸發原因" in n for n in field_names)
 

@@ -157,7 +157,7 @@ def _fmt_num(val: Optional[float], decimals: int = 1) -> str:
 
 
 def build_discord_payload(decision: MonitorDecision) -> Dict[str, Any]:
-    """Build a Discord webhook JSON payload with the recommended action prominently on top."""
+    """Build a Discord webhook JSON payload with recommended action, order price, and stop-loss price prominently on top."""
     style = ACTION_STYLE.get(decision.action, ACTION_STYLE[ACTION_WAIT])
     emoji = style["emoji"]
     en_label = style["en"]
@@ -168,35 +168,76 @@ def build_discord_payload(decision: MonitorDecision) -> Dict[str, Any]:
     pct_str = f"{decision.stop_loss_pct * 100:.1f}%"
     ts_str = decision.bar_timestamp.strftime("%Y-%m-%d %H:%M (UTC+8)")
 
-    # Determine primary protection price line
+    long_dist = round(decision.ref_price - decision.long_protection_price, 1)
+    short_dist = round(decision.short_protection_price - decision.ref_price, 1)
+
+    # Action-specific top banner & order/stop-loss formatting
     if decision.action == ACTION_BUY_LONG:
-        prot_headline = f"{decision.long_protection_price:,.0f} (-{pct_str})"
+        order_banner = f"下單價格：`{decision.ref_price:,.0f}`（買進做多）"
+        stop_banner = f"停損價格：`{decision.long_protection_price:,.0f}`（-{pct_str}，-{long_dist:,.0f} 點）"
+        order_field_val = f"**{decision.ref_price:,.0f}**（次棒開盤買進做多參考價）"
+        stop_field_val = (
+            f"**{decision.long_protection_price:,.0f}**（-{pct_str}，距離 `-{long_dist:,.0f}` 點）\n"
+            f"空單參考 (+{pct_str})：`{decision.short_protection_price:,.0f}`"
+        )
     elif decision.action == ACTION_SELL_SHORT:
-        prot_headline = f"{decision.short_protection_price:,.0f} (+{pct_str})"
-    elif decision.active_protection_price is not None:
-        prot_headline = f"{decision.active_protection_price:,.0f} (±{pct_str})"
+        order_banner = f"下單價格：`{decision.ref_price:,.0f}`（賣出做空）"
+        stop_banner = f"停損價格：`{decision.short_protection_price:,.0f}`（+{pct_str}，+{short_dist:,.0f} 點）"
+        order_field_val = f"**{decision.ref_price:,.0f}**（次棒開盤賣出做空參考價）"
+        stop_field_val = (
+            f"**{decision.short_protection_price:,.0f}**（+{pct_str}，距離 `+{short_dist:,.0f}` 點）\n"
+            f"多單參考 (-{pct_str})：`{decision.long_protection_price:,.0f}`"
+        )
+    elif decision.action in (ACTION_EXIT_LONG, ACTION_COVER_SHORT):
+        order_banner = f"平倉下單價格：`{decision.ref_price:,.0f}`（{decision.action}）"
+        if decision.active_protection_price is not None:
+            stop_banner = f"原停損價格：`{decision.active_protection_price:,.0f}`"
+            stop_field_val = (
+                f"**原停損價：`{decision.active_protection_price:,.0f}`**\n"
+                f"多單 (-{pct_str})：`{decision.long_protection_price:,.0f}` ｜ 空單 (+{pct_str})：`{decision.short_protection_price:,.0f}`"
+            )
+        else:
+            stop_banner = f"停損參考（±{pct_str}）：多 `{decision.long_protection_price:,.0f}` / 空 `{decision.short_protection_price:,.0f}`"
+            stop_field_val = (
+                f"做多停損 (-{pct_str})：`{decision.long_protection_price:,.0f}`\n"
+                f"做空停損 (+{pct_str})：`{decision.short_protection_price:,.0f}`"
+            )
+        order_field_val = f"**{decision.ref_price:,.0f}**（次棒開盤{decision.action}參考價）"
     else:
-        prot_headline = f"多 {decision.long_protection_price:,.0f} / 空 {decision.short_protection_price:,.0f}"
+        if decision.active_protection_price is not None and decision.entry_cost_price is not None:
+            order_banner = f"最新市價：`{decision.ref_price:,.0f}`（無新訊號，續抱成本 `{decision.entry_cost_price:,.0f}`）"
+            stop_banner = f"現行停損價格：`{decision.active_protection_price:,.0f}`（±{pct_str}）"
+            order_field_val = f"**{decision.ref_price:,.0f}**（暫無新單，僅供市價參考）"
+            stop_field_val = (
+                f"**現行停損價：`{decision.active_protection_price:,.0f}`**\n"
+                f"新多單 (-{pct_str})：`{decision.long_protection_price:,.0f}` ｜ 新空單 (+{pct_str})：`{decision.short_protection_price:,.0f}`"
+            )
+        else:
+            order_banner = f"參考下單價格：`{decision.ref_price:,.0f}`（暫不進場）"
+            stop_banner = f"預設停損價格（±{pct_str}）：多 `{decision.long_protection_price:,.0f}` / 空 `{decision.short_protection_price:,.0f}`"
+            order_field_val = f"**{decision.ref_price:,.0f}**（空手觀望，暫不下單）"
+            stop_field_val = (
+                f"做多停損 (-{pct_str})：**`{decision.long_protection_price:,.0f}`**（`-{long_dist:,.0f}` 點）\n"
+                f"做空停損 (+{pct_str})：**`{decision.short_protection_price:,.0f}`**（`+{short_dist:,.0f}` 點）"
+            )
+
+    if decision.entry_cost_price is not None:
+        pnl_est = (decision.ref_price - decision.entry_cost_price) * (
+            decision.position_before or decision.position_after_expected
+        )
+        order_field_val += f"\n持倉成本：`{decision.entry_cost_price:,.1f}`（估計浮動 `{pnl_est:+.1f}` 點）"
 
     top_content = (
         f"**【TXF 30分K 策略通知】建議執行動作：{emoji} {decision.action} ({en_label})**\n"
-        f"> 參考價 `{decision.ref_price:,.0f}` ｜ `{pct_str}` 保護價 `{prot_headline}` ｜ "
-        f"20MA 出場價 `{_fmt_num(decision.ma20_exit_price, 1)}`"
+        f"> 💰 {order_banner}\n"
+        f"> 🛑 {stop_banner} ｜ 📏 20MA 出場價：`{_fmt_num(decision.ma20_exit_price, 1)}`"
     )
 
-    ref_entry_val = f"**{decision.ref_price:,.1f}**（收盤確認，次棒開盤參考）"
-    if decision.entry_cost_price is not None:
-        pnl_est = (decision.ref_price - decision.entry_cost_price) * (decision.position_before or decision.position_after_expected)
-        ref_entry_val += f"\n持倉成本：`{decision.entry_cost_price:,.1f}`（估計浮動 `{pnl_est:+.1f}` 點）"
-
-    protection_val = (
-        f"多單保護 (-{pct_str})：`{decision.long_protection_price:,.1f}`\n"
-        f"空單保護 (+{pct_str})：`{decision.short_protection_price:,.1f}`"
+    ma20_slope_str = (
+        f"{decision.ma20_slope:+.2f}"
+        if (decision.ma20_slope is not None and not pd.isna(decision.ma20_slope))
+        else "N/A"
     )
-    if decision.active_protection_price is not None:
-        protection_val = f"**現行保護價：`{decision.active_protection_price:,.1f}`**\n" + protection_val
-
-    ma20_slope_str = f"{decision.ma20_slope:+.2f}" if (decision.ma20_slope is not None and not pd.isna(decision.ma20_slope)) else "N/A"
     ma20_dist_str = (
         f"{decision.ref_price - decision.ma20_exit_price:+.1f} 點"
         if (decision.ma20_exit_price is not None and not pd.isna(decision.ma20_exit_price))
@@ -207,7 +248,11 @@ def build_discord_payload(decision: MonitorDecision) -> Dict[str, Any]:
         "出場規則：20MA 轉向或收盤跌破/站回 20MA"
     )
 
-    atr_slope_str = f"{decision.atr_slope:+.2f}" if (decision.atr_slope is not None and not pd.isna(decision.atr_slope)) else "N/A"
+    atr_slope_str = (
+        f"{decision.atr_slope:+.2f}"
+        if (decision.atr_slope is not None and not pd.isna(decision.atr_slope))
+        else "N/A"
+    )
     indicators_val = (
         f"MA5：`{_fmt_num(decision.ma5, 1)}` ｜ MA20：`{_fmt_num(decision.ma20_exit_price, 1)}` ｜ MA60：`{_fmt_num(decision.ma60, 1)}`\n"
         f"ATR(14)：`{_fmt_num(decision.atr, 2)}`（變化 `{atr_slope_str}`）"
@@ -220,8 +265,8 @@ def build_discord_payload(decision: MonitorDecision) -> Dict[str, Any]:
 
     fields = [
         {"name": "🎯 建議執行動作", "value": f"**{emoji} {decision.action}**（{decision.action_detail}）", "inline": False},
-        {"name": "📍 參考進場價", "value": ref_entry_val, "inline": True},
-        {"name": f"🛡️ {pct_str} 交易保護價", "value": protection_val, "inline": True},
+        {"name": "💰 下單價格（參考進場價）", "value": order_field_val, "inline": True},
+        {"name": f"🛑 停損價格（{pct_str} 交易保護價）", "value": stop_field_val, "inline": True},
         {"name": "📏 20MA 出場價", "value": ma20_exit_val, "inline": False},
         {"name": "📊 均線與 ATR(14)", "value": indicators_val, "inline": False},
         {"name": "✅ 觸發原因", "value": reasons_val, "inline": False},
