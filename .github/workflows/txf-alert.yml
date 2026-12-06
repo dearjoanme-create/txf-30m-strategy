@@ -1,0 +1,100 @@
+name: TXF 30m Strategy Discord Alert
+
+on:
+  schedule:
+    # 日盤 (台灣時間 週一~週五 08:45-13:45 -> 30分K收盤 09:00~13:30 + 13:45)
+    # UTC 01:02, 01:32, ..., 05:32 (TW 09:02 ~ 13:32)
+    - cron: "2,32 1-5 * * 1-5"
+    # UTC 05:47 (TW 13:47，日盤 13:45 收盤後)
+    - cron: "47 5 * * 1-5"
+    # 夜盤 (台灣時間 週一~週五 15:00 ~ 隔日 05:00 -> 30分K收盤 15:30~05:00)
+    # UTC 週一~週五 07:32 (TW 15:32)
+    - cron: "32 7 * * 1-5"
+    # UTC 週一~週五 08:02 ~ 20:32 (TW 16:02 ~ 隔日 04:32)
+    - cron: "2,32 8-20 * * 1-5"
+    # UTC 週一~週五 21:02 (TW 隔日 05:02，夜盤收盤後)
+    - cron: "2 21 * * 1-5"
+
+  workflow_dispatch:
+    inputs:
+      strategy_mode:
+        description: "策略模式 (primary / triple_ma / triple_ma_aligned)"
+        required: false
+        default: "primary"
+        type: choice
+        options:
+          - primary
+          - triple_ma
+          - triple_ma_aligned
+      stop_loss_pct:
+        description: "交易保護價停損比例 (例如 0.01 代表 1%)"
+        required: false
+        default: ""
+      price_alerts:
+        description: "自訂價位提醒 (例如 >=41500:突破壓力,<=40000:跌破支撐)"
+        required: false
+        default: ""
+      force_notify:
+        description: "強制發送通知卡片（忽略去重與觀望略過）"
+        required: false
+        default: true
+        type: boolean
+      dry_run:
+        description: "僅印出 Discord Payload，不實際推播"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: txf-30m-alert
+  cancel-in-progress: false
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Restore monitor deduplication state
+        uses: actions/cache/restore@v4
+        with:
+          path: state/monitor_state.json
+          key: txf-monitor-state-${{ github.run_id }}
+          restore-keys: |
+            txf-monitor-state-
+
+      - name: Run TXF 30m monitor
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          STRATEGY_MODE: ${{ inputs.strategy_mode || vars.STRATEGY_MODE || 'primary' }}
+          STOP_LOSS_PCT: ${{ inputs.stop_loss_pct || vars.STOP_LOSS_PCT || '0.01' }}
+          PRICE_ALERTS: ${{ inputs.price_alerts || vars.PRICE_ALERTS || '' }}
+          NOTIFY_ON_HOLD: ${{ vars.NOTIFY_ON_HOLD || 'false' }}
+        run: |
+          ARGS=()
+          if [ "${{ inputs.force_notify }}" = "true" ]; then
+            ARGS+=(--force-notify)
+          fi
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            ARGS+=(--dry-run)
+          fi
+          python monitor.py "${ARGS[@]}"
+
+      - name: Save monitor deduplication state
+        if: always() && hashFiles('state/monitor_state.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: state/monitor_state.json
+          key: txf-monitor-state-${{ github.run_id }}
