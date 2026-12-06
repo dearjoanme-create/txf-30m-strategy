@@ -1,0 +1,56 @@
+name: Daily TAIFEX 30m Archive & 60-Day Backtest
+
+on:
+  schedule:
+    # 台灣時間 週一至週五 18:30 (UTC 10:30)，期交所公布當日逐筆成交檔後自動累積 30分K 並重跑回測
+    - cron: "30 10 * * 1-5"
+
+  workflow_dispatch:
+    inputs:
+      max_archive_days:
+        description: "TAIFEX 30分K 滾動保留交易日數 (預設 60)"
+        required: false
+        default: "60"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: txf-daily-archive
+  cancel-in-progress: false
+
+jobs:
+  archive-and-backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Update TAIFEX archive and regenerate 60-day backtest reports
+        run: |
+          DAYS="${{ inputs.max_archive_days || '60' }}"
+          python run_backtest.py --max-archive-days "$DAYS"
+
+      - name: Commit updated data archive and reports
+        run: |
+          git add data/taifex_tx_30m_history.csv data/taifex_rollovers.json data/twii_60td_30m.csv reports/
+          if ! git diff --cached --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "chore(archive): update TAIFEX 30m history & 60-day backtest reports [skip ci]"
+            git pull --rebase --autostash origin main
+            git push origin main
+          else
+            echo "No archive or report changes to commit."
+          fi

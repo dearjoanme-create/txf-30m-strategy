@@ -10,6 +10,7 @@ closed bar's signal + custom PRICE_ALERTS, and sends a Discord Embed alert.
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import os
 import sys
@@ -55,6 +56,80 @@ STRATEGY_ALIASES = {
     "triple_ma_aligned": STRATEGY_TRIPLE_MA_ALIGNED,
     STRATEGY_TRIPLE_MA_ALIGNED: STRATEGY_TRIPLE_MA_ALIGNED,
 }
+
+SIGNAL_LOG_COLUMNS = [
+    "logged_at_tw",
+    "bar_timestamp",
+    "session",
+    "strategy",
+    "action",
+    "action_detail",
+    "ref_price",
+    "stop_loss_pct",
+    "long_protection_price",
+    "short_protection_price",
+    "active_protection_price",
+    "ma20_exit_price",
+    "ma5",
+    "ma60",
+    "atr",
+    "triggered_price_alerts",
+    "reasons",
+]
+
+
+def append_signal_log(
+    log_path: Path,
+    decision: MonitorDecision,
+    logged_at_tw: datetime,
+) -> bool:
+    """Append a dispatched signal record to logs/signal_history.csv with deduplication.
+
+    Returns True if a new row was written, False if an identical (bar_timestamp, action,
+    triggered_price_alerts) entry already existed.
+    """
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    bar_key = decision.bar_timestamp.isoformat()
+    alerts_str = " | ".join(decision.triggered_price_alerts)
+
+    if log_path.exists() and log_path.stat().st_size > 0:
+        with log_path.open("r", encoding="utf-8", newline="") as f:
+            reader = csv.DictReader(f)
+            for row in reader:
+                if (
+                    row.get("bar_timestamp") == bar_key
+                    and row.get("action") == decision.action
+                    and row.get("triggered_price_alerts", "") == alerts_str
+                ):
+                    return False
+
+    write_header = not log_path.exists() or log_path.stat().st_size == 0
+    row_data = {
+        "logged_at_tw": logged_at_tw.isoformat(timespec="seconds"),
+        "bar_timestamp": bar_key,
+        "session": decision.session_label,
+        "strategy": decision.strategy_name,
+        "action": decision.action,
+        "action_detail": decision.action_detail,
+        "ref_price": round(decision.ref_price, 2),
+        "stop_loss_pct": decision.stop_loss_pct,
+        "long_protection_price": round(decision.long_protection_price, 2),
+        "short_protection_price": round(decision.short_protection_price, 2),
+        "active_protection_price": "" if decision.active_protection_price is None else round(decision.active_protection_price, 2),
+        "ma20_exit_price": "" if decision.ma20_exit_price is None else round(decision.ma20_exit_price, 2),
+        "ma5": "" if decision.ma5 is None else round(decision.ma5, 2),
+        "ma60": "" if decision.ma60 is None else round(decision.ma60, 2),
+        "atr": "" if decision.atr is None else round(decision.atr, 2),
+        "triggered_price_alerts": alerts_str,
+        "reasons": " | ".join(decision.reasons),
+    }
+
+    with log_path.open("a", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=SIGNAL_LOG_COLUMNS)
+        if write_header:
+            writer.writeheader()
+        writer.writerow(row_data)
+    return True
 
 
 def load_monitor_state(state_path: Path) -> Dict[str, Any]:
@@ -309,6 +384,11 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         default=os.getenv("MONITOR_STATE_FILE", "state/monitor_state.json"),
         help="去重狀態檔路徑",
     )
+    parser.add_argument(
+        "--log-file",
+        default=os.getenv("SIGNAL_LOG_FILE", "logs/signal_history.csv"),
+        help="即時推播訊號歷史紀錄 CSV 路徑",
+    )
     return parser.parse_args(argv)
 
 
@@ -374,6 +454,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             "updated_at_tw": now_tw.isoformat(),
         },
     )
+    if args.log_file:
+        logged = append_signal_log(Path(args.log_file), decision, now_tw)
+        print(f"Signal log {'appended' if logged else 'deduplicated'}: {args.log_file}")
     print(f"Discord notification sent successfully for bar {bar_key} ({decision.action}).")
     return 0
 

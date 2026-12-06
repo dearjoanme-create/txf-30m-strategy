@@ -126,3 +126,32 @@ def test_yahoo_wtx_weekend_keeps_shifted_friday_night_bars():
     assert df_closed.iloc[-1]["bar_time"] == "05:00"
     assert df_closed.iloc[-1]["close"] == 40698.0
 
+
+def test_taifex_archive_roundtrip_preserves_rollover_adjustment(tmp_path):
+    from txf_strategy.data_loader import load_taifex_archive, save_taifex_archive
+
+    day1 = pd.DataFrame(
+        [
+            {"date": "20261117", "time": "085000", "contract": "202611", "price": 40000.0, "vol": 100.0},
+            {"date": "20261117", "time": "133500", "contract": "202611", "price": 40050.0, "vol": 100.0},
+            {"date": "20261117", "time": "133500", "contract": "202612", "price": 40150.0, "vol": 20.0},
+        ]
+    )
+    day2 = pd.DataFrame(
+        [
+            {"date": "20261118", "time": "085000", "contract": "202612", "price": 40160.0, "vol": 200.0},
+        ]
+    )
+    bars, rollovers = build_taifex_continuous_30m([("2026-11-17", day1), ("2026-11-18", day2)])
+
+    csv_p = tmp_path / "taifex_tx_30m_history.csv"
+    rv_p = tmp_path / "taifex_rollovers.json"
+    save_taifex_archive(bars, rollovers, archive_csv=csv_p, rollovers_json=rv_p)
+    loaded, loaded_rvs = load_taifex_archive(archive_csv=csv_p, rollovers_json=rv_p)
+
+    assert len(loaded) == len(bars)
+    assert len(loaded_rvs) == 1
+    assert np.isclose(loaded.iloc[0]["adj_open"], 40100.0)
+    assert np.isclose(loaded.iloc[2]["adj_open"], 40160.0)
+
+

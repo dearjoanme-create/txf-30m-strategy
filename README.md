@@ -97,21 +97,49 @@
 
 > **觀察重點**：在高點位高波動盤面（30 分 K ATR(14) 約 250–300 點），`0.5%` 停損過緊易被雜訊掃出（停損率 > 60%）；`1.0%` 兼顧單筆硬停損風險控制與正期望值；若承受度較高，`2x ATR`（波動自適應）或 `2.0%` 可顯著降低假洗盤並提升獲利因子至 `1.43–1.81`。
 
-### 4. 全盤 vs 純日盤 vs Yahoo `WTX&` vs 近 60 日 `^TWII` 對照（1% 保護價）
+### 4. Yahoo `^TWII` 近 60 交易日 30 分 K 停損敏感度對照（59 交易日，532 根 K 棒）
+
+| 策略 / 停損規則 | 交易次數 | 勝率(%) | 淨損益(點) | 大台淨損益(NT\$) | 獲利因子 | 盈虧比 | 最大回撤(點) | 停損次數 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 主策略 / `0.5%` | 40 | 30.00 | +7,578.01 | +1,515,603 | 2.26 | 5.27 | 3,476.49 | 23 |
+| **主策略 / `1.0%`（預設）** | **31** | **35.48** | **+7,791.34** | **+1,558,268** | **2.21** | **4.01** | **3,476.91** | **9** |
+| 主策略 / `1.5%` | 29 | 37.93 | +7,461.84 | +1,492,367 | 2.10 | 3.43 | 3,692.17 | 6 |
+| 主策略 / `2.0%` | 29 | 37.93 | +7,029.97 | +1,405,995 | 1.97 | 3.23 | 3,907.42 | 3 |
+| 主策略 / `2x ATR` | 29 | 37.93 | +6,213.90 | +1,242,779 | 1.84 | 3.01 | 4,257.82 | 5 |
+| 主策略 / 無停損 | 27 | 40.74 | +5,955.77 | +1,191,155 | 1.78 | 2.59 | 4,625.25 | 0 |
+| **次策略加強版 / `1.0%`（預設）** | **12** | **58.33** | **+7,350.18** | **+1,470,036** | **4.43** | **3.16** | **3,887.69** | **4** |
+| 次策略加強版 / `2x ATR` | 11 | 63.64 | +6,820.57 | +1,364,114 | 3.51 | 2.01 | 4,853.35 | 2 |
+| 次策略加強版 / 無停損 | 11 | 63.64 | +6,565.66 | +1,313,131 | 3.21 | 1.83 | 4,907.68 | 0 |
+
+> **60 交易日驗證結論**：在近 60 交易日樣本中，**`1.0%` 交易保護價**對主策略與次策略加強版皆表現最佳，較無停損多賺 `+785 ～ +1,836` 點，且最大回撤同步縮小超過 `1,000` 點。
+
+### 5. 全盤 vs 純日盤 vs Yahoo `WTX&` vs 近 60 交易日 `^TWII` 總覽（1% 保護價）
 
 | 資料集 | K 棒數 | 策略 | 交易次數 | 勝率(%) | 淨損益(點) | 獲利因子 | 最大回撤(點) | 停損次數 |
 | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| TAIFEX 全盤 30 日 | 1,159 | 主策略 (20MA+ATR) | 94 | 32.98 | +3,317.21 | 1.18 | 4,253.52 | 26 |
-| TAIFEX 全盤 30 日 | 1,159 | 次策略加強版 | 39 | 30.77 | +2,725.10 | 1.33 | 5,507.57 | 15 |
-| TAIFEX 純日盤 30 日 | 319 | 主策略 (20MA+ATR) | 18 | 33.33 | +7,324.37 | 2.23 | 4,176.63 | 5 |
-| TAIFEX 純日盤 30 日 | 319 | 次策略 (三線同步) | 10 | 40.00 | +5,285.50 | 3.56 | 3,648.45 | 4 |
-| TAIFEX 純日盤 30 日 | 319 | 次策略加強版 | 10 | 40.00 | +4,039.27 | 2.59 | 4,738.95 | 6 |
+| TAIFEX 全盤 (30 交易日) | 1,159 | 主策略 (20MA+ATR) | 94 | 32.98 | +3,317.21 | 1.18 | 4,253.52 | 26 |
+| TAIFEX 全盤 (30 交易日) | 1,159 | 次策略加強版 | 39 | 30.77 | +2,725.10 | 1.33 | 5,507.57 | 15 |
+| TAIFEX 純日盤 (30 交易日) | 319 | 主策略 (20MA+ATR) | 18 | 33.33 | +7,324.37 | 2.23 | 4,176.63 | 5 |
+| TAIFEX 純日盤 (30 交易日) | 319 | 次策略 (三線同步) | 10 | 40.00 | +5,285.50 | 3.56 | 3,648.45 | 4 |
+| TAIFEX 純日盤 (30 交易日) | 319 | 次策略加強版 | 10 | 40.00 | +4,039.27 | 2.59 | 4,738.95 | 6 |
 | Yahoo `WTX&` 近期 (~11日全盤) | 418 | 主策略 (20MA+ATR) | 38 | 31.58 | -1,331.68 | 0.82 | 3,521.23 | 12 |
-| Yahoo `^TWII` 近 60 日 | 532 | 主策略 (20MA+ATR) | 31 | 35.48 | +7,791.34 | 2.21 | 3,476.91 | 9 |
-| Yahoo `^TWII` 近 60 日 | 532 | 次策略 (三線同步) | 15 | 46.67 | +6,482.75 | 3.15 | 4,278.43 | 4 |
-| Yahoo `^TWII` 近 60 日 | 532 | 次策略加強版 | 12 | 58.33 | +7,350.18 | **4.43** | 3,887.69 | 4 |
+| Yahoo `^TWII` (59 交易日) | 532 | 主策略 (20MA+ATR) | 31 | 35.48 | +7,791.34 | 2.21 | 3,476.91 | 9 |
+| Yahoo `^TWII` (59 交易日) | 532 | 次策略 (三線同步) | 15 | 46.67 | +6,482.75 | 3.15 | 4,278.43 | 4 |
+| Yahoo `^TWII` (59 交易日) | 532 | 次策略加強版 | 12 | 58.33 | +7,350.18 | **4.43** | 3,887.69 | 4 |
 
 ![Equity Curves & Cross-Validation](reports/equity_curves.png)
+
+---
+
+## 紀錄存放位置（全自動存於本 GitHub Repo）
+
+| 紀錄類型 | 檔案路徑 | 更新方式 |
+| --- | --- | --- |
+| **TAIFEX 全盤 30 分 K 滾動存檔（自動累積至 60 交易日）** | `data/taifex_tx_30m_history.csv` ＋ `data/taifex_rollovers.json` | 每日 18:30 由 `daily-archive-backtest.yml` 自動合併最新期交所逐筆並 commit |
+| **Yahoo `^TWII` 近 60 交易日 30 分 K 快照** | `data/twii_60td_30m.csv` | 每日 18:30 自動更新 |
+| **逐筆回測交易明細 CSV** | `reports/trades/*.csv`（主策略 / 次策略 / 加強版，含 TAIFEX 與 `^TWII`） | 每日重跑回測自動更新 |
+| **回測總表、JSON 與權益曲線圖** | `reports/backtest_report.md`、`reports/backtest_summary.json`、`reports/equity_curves.png` | 每日重跑回測自動更新 |
+| **即時 Discord 推播訊號流水紀錄** | `logs/signal_history.csv` | 每次 `txf-alert.yml` 發送通知後自動去重附加並 commit 回 `main` |
 
 ---
 
@@ -136,17 +164,20 @@
 
 ### GitHub Actions 自動排程設定
 1. 至 GitHub 專案頁面 → **Settings → Secrets and variables → Actions**：
-   - 在 **Secrets** 新增：`DISCORD_WEBHOOK_URL`（貼上你的 Discord 頻道 Webhook URL）。
+   - 在 **Secrets** 設定：`DISCORD_WEBHOOK_URL`（已完成設定）。
    - （選填）在 **Variables** 新增：
      - `STOP_LOSS_PCT`：預設 `0.01`（代表 1%，可改如 `0.015` 或 `0.02`）。
      - `STRATEGY_MODE`：`primary`（預設）、`triple_ma` 或 `triple_ma_aligned`。
      - `PRICE_ALERTS`：自訂到點價位，支援多種寫法（逗號或分號分隔），例如：
        `>=41500:突破壓力,<=40000:跌破支撐,40800:整數關卡`
      - `NOTIFY_ON_HOLD`：預設 `false`（僅進出場、停損或自訂價位觸發時推播；設為 `true` 則每 30 分鐘固定推播盤勢卡片）。
-2. 自動排程（`.github/workflows/txf-alert.yml`，UTC 自動對應台灣時間 UTC+8）：
-   - **日盤**：週一至週五台灣時間 `09:02 ~ 13:32`（每 30 分）＋ `13:47`（收盤後）。
-   - **夜盤**：週一至週五台灣時間 `15:32` ～ 隔日 `05:02`（每 30 分）。
-   - 亦可至 **Actions → TXF 30m Strategy Discord Alert → Run workflow** 手動立即測試推播。
+2. 自動排程（UTC 自動對應台灣時間 UTC+8）：
+   - **即時推播（`.github/workflows/txf-alert.yml`）**：
+     - 日盤：週一至週五台灣時間 `09:02 ~ 13:32`（每 30 分）＋ `13:47`（收盤後）。
+     - 夜盤：週一至週五台灣時間 `15:32` ～ 隔日 `05:02`（每 30 分）。
+     - 有發送通知時會自動寫入 `logs/signal_history.csv`。
+   - **每日存檔與 60 日回測（`.github/workflows/daily-archive-backtest.yml`）**：
+     - 週一至週五台灣時間 `18:30`（UTC `10:30`）自動抓最新 TAIFEX 逐筆累積進 `data/taifex_tx_30m_history.csv`（滾動保留 60 交易日）並更新 `reports/` 與逐筆明細 CSV。
 
 ---
 
@@ -156,13 +187,13 @@
 # 1. 安裝相依套件
 pip install -r requirements.txt
 
-# 2. 執行完整回測、交叉驗證與停損敏感度分析（產出 reports/）
-python run_backtest.py
+# 2. 更新 TAIFEX 60 交易日存檔、執行完整回測與逐筆 CSV 匯出
+python run_backtest.py --max-archive-days 60
 
 # 3. 本機測試即時監控（Dry-run 印出 Discord JSON，不實際發送）
 python monitor.py --dry-run --force-notify --price-alerts ">=41000:突破壓力,<=40000:跌破支撐"
 
-# 4. 實際發送 Discord 測試通知
+# 4. 實際發送 Discord 測試通知並寫入 logs/signal_history.csv
 DISCORD_WEBHOOK_URL="https://discord.com/api/webhooks/..." python monitor.py --force-notify
 
 # 5. 執行單元測試（含嚴格無未來函數驗證）
@@ -175,18 +206,30 @@ pytest -v
 
 ```text
 txf-30m-strategy/
-├── .github/workflows/txf-alert.yml   # 全盤每 30 分鐘排程與手動觸發 Workflow
+├── .github/workflows/
+│   ├── txf-alert.yml                 # 全盤每 30 分鐘排程推播＋自動寫入 logs/signal_history.csv
+│   └── daily-archive-backtest.yml    # 每日 18:30 自動累積 TAIFEX 60 交易日 30分K 與更新報表
+├── data/
+│   ├── taifex_tx_30m_history.csv     # TAIFEX 官方逐筆合成全盤 30 分 K 累積存檔（滾動 60 交易日）
+│   ├── taifex_rollovers.json         # 換月價差紀錄（Panama 回溯調整依據）
+│   └── twii_60td_30m.csv             # Yahoo ^TWII 近 60 交易日 30 分 K 快照
+├── logs/
+│   └── signal_history.csv            # Discord 即時推播訊號流水紀錄
+├── reports/
+│   ├── backtest_report.md            # 完整回測與 60 交易日敏感度分析報表
+│   ├── backtest_summary.json         # 結構化績效數據 JSON
+│   ├── equity_curves.png             # 權益曲線、敏感度與交叉驗證圖表
+│   └── trades/*.csv                  # 各策略逐筆進出場明細 CSV
 ├── src/txf_strategy/
-│   ├── data_loader.py                # TAIFEX 30 日逐筆合成/換月、Yahoo WTX& 與 ^TWII API
+│   ├── data_loader.py                # TAIFEX 逐筆合成/換月/滾動存檔、Yahoo WTX& 與 ^TWII API
 │   ├── indicators.py                 # 嚴格因果 MA5/20/60、斜率與 Wilder ATR(14)
 │   ├── strategy.py                   # 主策略、次策略與多空排列加強版訊號引擎
 │   ├── backtest.py                   # 次棒開盤執行、來回 3 點成本與停損回測引擎
 │   ├── validation.py                 # TAIFEX vs Yahoo WTX& 交叉驗證模組
 │   └── discord_notifier.py           # Discord Embed 卡片建構與 PRICE_ALERTS 解析
-├── monitor.py                        # 即時監控與 Discord 推播 CLI
-├── run_backtest.py                   # 完整回測、敏感度對照與圖表產出腳本
-├── reports/                          # 回測數據 JSON、Markdown 報表與績效圖表
-├── tests/                            # 單元測試套件（指標、無未來函數、換月、通知）
+├── monitor.py                        # 即時監控、Discord 推播與訊號紀錄 CLI
+├── run_backtest.py                   # 滾動存檔、回測、敏感度對照與逐筆 CSV 匯出腳本
+├── tests/                            # 單元測試套件（20 項測試）
 ├── requirements.txt
 └── pyproject.toml
 ```

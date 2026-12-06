@@ -116,3 +116,25 @@ def test_monitor_sell_short_and_wait_decisions():
     assert dec_alert.action == ACTION_WAIT
     assert dec_alert.should_notify is True
     assert len(dec_alert.triggered_price_alerts) == 1
+
+
+def test_append_signal_log_and_deduplication(tmp_path):
+    from datetime import datetime
+    from monitor import append_signal_log
+    from txf_strategy.data_loader import TW_TZ
+
+    rows = _make_flat_base(30, 40000.0)
+    rows.append((40000.0, 40250.0, 39990.0, 40220.0))
+    dec = evaluate_live_decision(_rows_to_df(rows), strategy=STRATEGY_PRIMARY, stop_loss_pct=0.01)
+
+    log_path = tmp_path / "signal_history.csv"
+    now_tw = datetime(2026, 12, 6, 16, 0, tzinfo=TW_TZ)
+    assert append_signal_log(log_path, dec, now_tw) is True
+    # Identical bar + action + alerts should be deduplicated
+    assert append_signal_log(log_path, dec, now_tw) is False
+
+    logged = pd.read_csv(log_path)
+    assert len(logged) == 1
+    assert logged.iloc[0]["action"] == ACTION_BUY_LONG
+    assert float(logged.iloc[0]["ref_price"]) == 40220.0
+

@@ -1,0 +1,11 @@
+[
+  {
+    "trading_date": "2026-11-18",
+    "session": "day",
+    "old_contract": "202611",
+    "new_contract": "202612",
+    "old_price": 39792.0,
+    "new_price": 39894.0,
+    "basis_gap": 102.0
+  }
+]

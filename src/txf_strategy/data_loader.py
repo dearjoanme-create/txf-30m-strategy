@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import io
+import json
 import re
 import socket
 import time
 import zipfile
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import List, Optional, Tuple
@@ -337,6 +338,197 @@ def load_taifex_tx_30m(
         daily_frames.append((trading_date, tx))
 
     return build_taifex_continuous_30m(daily_frames)
+
+
+ARCHIVE_RAW_COLUMNS = [
+    "timestamp",
+    "trading_date",
+    "bar_time",
+    "session",
+    "contract",
+    "open",
+    "high",
+    "low",
+    "close",
+    "volume",
+]
+
+
+def apply_rollover_back_adjustment(
+    bars_df: pd.DataFrame,
+    rollovers: List[RolloverEvent],
+) -> pd.DataFrame:
+    """Deterministically compute Panama back-adjusted OHLC from raw bars + rollover events.
+
+    Every rollover event shifts all bars strictly prior to the new contract's
+    first appearance by ``basis_gap`` so continuous indicators and PnL remain
+    free of artificial contract-switch jumps while the latest contract matches
+    actual market prices.
+    """
+    out = bars_df.copy()
+    if out.empty:
+        return out
+
+    for col in ("open", "high", "low", "close"):
+        out[f"adj_{col}"] = out[col].astype(float)
+
+    if not rollovers:
+        return out
+
+    # Sort rollovers chronologically and apply each gap to all bars prior to rollover
+    sorted_rvs = sorted(rollovers, key=lambda r: (r.trading_date, 0 if r.session == "night" else 1))
+    for rv in sorted_rvs:
+        # Bars before the rollover: earlier trading_date, or same trading_date with old_contract
+        prior_mask = (out["trading_date"] < rv.trading_date) | (
+            (out["trading_date"] == rv.trading_date) & (out["contract"].astype(str) <= str(rv.old_contract))
+        )
+        for col in ("adj_open", "adj_high", "adj_low", "adj_close"):
+            out.loc[prior_mask, col] = out.loc[prior_mask, col] + float(rv.basis_gap)
+
+    return out
+
+
+def load_taifex_archive(
+    archive_csv: str | Path = "data/taifex_tx_30m_history.csv",
+    rollovers_json: str | Path = "data/taifex_rollovers.json",
+) -> Tuple[pd.DataFrame, List[RolloverEvent]]:
+    """Load accumulated TAIFEX 30m bars and rollover events from repo archive files."""
+    csv_path = Path(archive_csv)
+    rv_path = Path(rollovers_json)
+
+    rollovers: List[RolloverEvent] = []
+    if rv_path.exists():
+        raw_rvs = json.loads(rv_path.read_text(encoding="utf-8"))
+        rollovers = [RolloverEvent(**item) for item in raw_rvs]
+
+    if not csv_path.exists():
+        return pd.DataFrame(), rollovers
+
+    df = pd.read_csv(csv_path, dtype={"trading_date": str, "bar_time": str, "session": str, "contract": str})
+    df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True).dt.tz_convert(TW_TZ)
+    for col in ("open", "high", "low", "close", "volume"):
+        df[col] = pd.to_numeric(df[col], errors="coerce")
+    df = df.sort_values("timestamp").drop_duplicates(subset=["timestamp"], keep="last").reset_index(drop=True)
+    df = apply_rollover_back_adjustment(df, rollovers)
+    return df, rollovers
+
+
+def save_taifex_archive(
+    bars_df: pd.DataFrame,
+    rollovers: List[RolloverEvent],
+    archive_csv: str | Path = "data/taifex_tx_30m_history.csv",
+    rollovers_json: str | Path = "data/taifex_rollovers.json",
+) -> None:
+    """Persist raw TAIFEX 30m bars and rollover metadata to compact tracked CSV/JSON files."""
+    csv_path = Path(archive_csv)
+    rv_path = Path(rollovers_json)
+    csv_path.parent.mkdir(parents=True, exist_ok=True)
+    rv_path.parent.mkdir(parents=True, exist_ok=True)
+
+    if not bars_df.empty:
+        out = bars_df[ARCHIVE_RAW_COLUMNS].copy()
+        out["timestamp"] = out["timestamp"].apply(lambda t: pd.Timestamp(t).isoformat())
+        out.to_csv(csv_path, index=False)
+
+    sorted_rvs = sorted(rollovers, key=lambda r: (r.trading_date, 0 if r.session == "night" else 1))
+    rv_path.write_text(
+        json.dumps([asdict(r) for r in sorted_rvs], ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+
+def update_taifex_archive(
+    archive_csv: str | Path = "data/taifex_tx_30m_history.csv",
+    rollovers_json: str | Path = "data/taifex_rollovers.json",
+    cache_dir: str | Path = "data/raw",
+    max_trading_days: Optional[int] = None,
+) -> Tuple[pd.DataFrame, List[RolloverEvent]]:
+    """Incrementally merge newly published TAIFEX 30d tick files into the persistent archive.
+
+    Only downloads TAIFEX daily zip files that are missing or potentially incomplete
+    (latest archived trading date plus 1 prior day for rollover continuity), allowing
+    daily GitHub Actions runs to accumulate 60+ trading days rapidly.
+    """
+    existing_df, existing_rvs = load_taifex_archive(archive_csv, rollovers_json)
+
+    cache_path = Path(cache_dir)
+    cache_path.mkdir(parents=True, exist_ok=True)
+    sess = requests.Session()
+    urls = discover_taifex_30d_urls(session=sess)
+
+    # Identify which dates in TAIFEX 30d feed need fetching
+    complete_dates: set[str] = set()
+    if not existing_df.empty:
+        # A date is complete if it has both night and day sessions and isn't the latest date
+        sess_counts = existing_df.groupby("trading_date")["session"].nunique()
+        last_date = str(existing_df["trading_date"].max())
+        complete_dates = {
+            str(d) for d, cnt in sess_counts.items() if cnt >= 2 and str(d) < last_date
+        }
+
+    url_pairs: List[Tuple[str, str]] = []
+    for url in urls:
+        fname = url.rsplit("/", 1)[-1]
+        m = re.search(r"Daily_(\d{4})_(\d{2})_(\d{2})\.zip", fname)
+        if m:
+            url_pairs.append((f"{m.group(1)}-{m.group(2)}-{m.group(3)}", url))
+
+    # Determine indices to fetch: any non-complete date, plus 1 preceding day for rollover spread
+    fetch_indices: set[int] = set()
+    for idx, (tdate, _) in enumerate(url_pairs):
+        if tdate not in complete_dates:
+            fetch_indices.add(idx)
+            if idx > 0:
+                fetch_indices.add(idx - 1)
+
+    daily_frames: List[Tuple[str, pd.DataFrame]] = []
+    for idx in sorted(fetch_indices):
+        tdate, url = url_pairs[idx]
+        fname = url.rsplit("/", 1)[-1]
+        zip_path = cache_path / fname
+        # Always re-download if missing or if it is the newest TAIFEX date (may gain day session)
+        is_newest = idx == len(url_pairs) - 1
+        if not zip_path.exists() or zip_path.stat().st_size < 1000 or is_newest:
+            resp = _http_get_with_retry(url, timeout=30, session=sess)
+            zip_path.write_bytes(resp.content)
+
+        with zipfile.ZipFile(zip_path) as zf:
+            raw_bytes = zf.read(zf.namelist()[0])
+        tx = parse_taifex_daily_csv_bytes(raw_bytes)
+        daily_frames.append((tdate, tx))
+
+    new_df, new_rvs = build_taifex_continuous_30m(daily_frames) if daily_frames else (pd.DataFrame(), [])
+
+    # Merge raw bars
+    if existing_df.empty:
+        merged = new_df[ARCHIVE_RAW_COLUMNS].copy() if not new_df.empty else pd.DataFrame()
+    elif new_df.empty:
+        merged = existing_df[ARCHIVE_RAW_COLUMNS].copy()
+    else:
+        merged = pd.concat(
+            [existing_df[ARCHIVE_RAW_COLUMNS], new_df[ARCHIVE_RAW_COLUMNS]],
+            ignore_index=True,
+        )
+        merged = merged.sort_values("timestamp").drop_duplicates(subset=["timestamp"], keep="last").reset_index(drop=True)
+
+    # Merge rollovers deduplicated by (trading_date, session, old_contract, new_contract)
+    rv_map = {(r.trading_date, r.session, r.old_contract, r.new_contract): r for r in existing_rvs}
+    for r in new_rvs:
+        rv_map[(r.trading_date, r.session, r.old_contract, r.new_contract)] = r
+    merged_rvs = sorted(rv_map.values(), key=lambda r: (r.trading_date, 0 if r.session == "night" else 1))
+
+    # Optional rolling trading-day window cap
+    if max_trading_days is not None and not merged.empty:
+        unique_dates = sorted(merged["trading_date"].unique())
+        if len(unique_dates) > max_trading_days:
+            keep_set = set(unique_dates[-max_trading_days:])
+            merged = merged[merged["trading_date"].isin(keep_set)].reset_index(drop=True)
+            min_date = min(keep_set)
+            merged_rvs = [r for r in merged_rvs if r.trading_date >= min_date]
+
+    save_taifex_archive(merged, merged_rvs, archive_csv=archive_csv, rollovers_json=rollovers_json)
+    adjusted = apply_rollover_back_adjustment(merged, merged_rvs)
+    return adjusted, merged_rvs
 
 
 def filter_day_session(df: pd.DataFrame) -> pd.DataFrame:
