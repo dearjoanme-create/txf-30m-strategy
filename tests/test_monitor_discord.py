@@ -66,18 +66,18 @@ def test_monitor_buy_long_and_discord_card_layout():
     assert len(decision.triggered_price_alerts) == 1
 
     payload = build_discord_payload(decision)
-    # Top content & embed title MUST prominently show recommended action, order price, and stop-loss price
+    # Top 1-line push banner + embed title & order-ticket description MUST highlight action, order price, stop-loss, and 20MA exit
     assert ACTION_BUY_LONG in payload["content"]
-    assert "下單價格" in payload["content"]
-    assert "停損價格" in payload["content"]
+    assert "下單" in payload["content"]
+    assert "停損" in payload["content"]
     embed = payload["embeds"][0]
     assert ACTION_BUY_LONG in embed["title"]
+    assert "下單價格" in embed["description"]
+    assert "停損價格" in embed["description"]
+    assert "20MA 出場" in embed["description"]
     field_names = [f["name"] for f in embed["fields"]]
-    assert any("建議執行動作" in n for n in field_names)
-    assert any("下單價格" in n for n in field_names)
-    assert any("停損價格" in n for n in field_names)
-    assert any("20MA 出場價" in n for n in field_names)
-    assert any("觸發原因" in n for n in field_names)
+    assert any("判斷依據" in n for n in field_names)
+    assert any("均線與波動速覽" in n for n in field_names)
 
 
 def test_monitor_stop_loss_exit_long_notification():
