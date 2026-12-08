@@ -82,7 +82,7 @@ def _find_last_open_entry(rows: List[Dict[str, str]], target_side: str) -> Optio
 
 
 def record_trade_entry(
-    log_path: Path,
+    log_path: Optional[Path],
     action: str,
     contract_type: str = "TMF",
     lots: int = 1,
@@ -96,7 +96,11 @@ def record_trade_entry(
     initial_capital_twd: float = 300_000.0,
     now_tw: Optional[datetime] = None,
 ) -> Dict[str, Any]:
-    """Append a manual trade or journal note to logs/my_trades.csv and return summary dict."""
+    """Record a manual trade or journal note.
+
+    When ``log_path`` is ``None`` (Discord-only private mode), no file is written
+    to disk/git; stop-loss and single-trade PnL are still computed for the Discord card.
+    """
     if action not in VALID_ACTIONS:
         raise ValueError(f"Unsupported action '{action}'. Must be one of {VALID_ACTIONS}")
     ctype = contract_type.upper()
@@ -104,16 +108,16 @@ def record_trade_entry(
         raise ValueError(f"Unsupported contract_type '{contract_type}'. Must be one of {list(CONTRACT_SPECS)}")
 
     ref_now = now_tw or datetime.now(TW_TZ)
-    rows = load_trade_rows(log_path)
-    next_id = len(rows) + 1
+    rows = load_trade_rows(log_path) if log_path is not None else []
+    next_id = len(rows) + 1 if log_path is not None else None
     prev_cum_twd = float(rows[-1]["cum_net_pnl_twd"]) if rows and rows[-1].get("cum_net_pnl_twd") else 0.0
 
     spec = CONTRACT_SPECS[ctype]
     pv = spec["point_value"]
 
-    # Auto-resolve order_price / lots / contract from last open position when closing
+    # Auto-resolve order_price / stop_loss_price from last open position when local log exists
     matched_open = None
-    if action in ("多單平倉", "空單回補"):
+    if log_path is not None and action in ("多單平倉", "空單回補"):
         need_side = "買進做多" if action == "多單平倉" else "賣出做空"
         matched_open = _find_last_open_entry(rows, need_side)
         if order_price is None and matched_open and matched_open.get("order_price"):
@@ -130,17 +134,18 @@ def record_trade_entry(
     gross_pts: Optional[float] = None
     fee_val: Optional[float] = None
     net_twd: Optional[float] = None
-    cum_twd = prev_cum_twd
+    cum_twd: Optional[float] = prev_cum_twd if log_path is not None else None
 
     if action in ("多單平倉", "空單回補") and order_price is not None and exit_price is not None:
         direction = 1 if action == "多單平倉" else -1
         gross_pts = round((exit_price - order_price) * direction, 2)
         fee_val = round(fee_tax_twd if fee_tax_twd is not None else spec["default_fee_per_lot"] * lots, 0)
         net_twd = round(gross_pts * pv * lots - fee_val, 0)
-        cum_twd = round(prev_cum_twd + net_twd, 0)
+        if cum_twd is not None:
+            cum_twd = round(prev_cum_twd + net_twd, 0)
 
     row_data = {
-        "trade_id": str(next_id),
+        "trade_id": "" if next_id is None else str(next_id),
         "recorded_at_tw": ref_now.isoformat(timespec="seconds"),
         "trade_time": trade_time.strip() or ref_now.strftime("%Y-%m-%d %H:%M"),
         "contract_type": ctype,
@@ -153,17 +158,18 @@ def record_trade_entry(
         "gross_pnl_pts": "" if gross_pts is None else f"{gross_pts:+.1f}",
         "fee_tax_twd": "" if fee_val is None else f"{fee_val:.0f}",
         "net_pnl_twd": "" if net_twd is None else f"{net_twd:+.0f}",
-        "cum_net_pnl_twd": f"{cum_twd:.0f}",
+        "cum_net_pnl_twd": "" if cum_twd is None else f"{cum_twd:.0f}",
         "note": note.strip(),
     }
 
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    write_header = not log_path.exists() or log_path.stat().st_size == 0
-    with log_path.open("a", encoding="utf-8", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=TRADE_LOG_COLUMNS)
-        if write_header:
-            writer.writeheader()
-        writer.writerow(row_data)
+    if log_path is not None:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        write_header = not log_path.exists() or log_path.stat().st_size == 0
+        with log_path.open("a", encoding="utf-8", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=TRADE_LOG_COLUMNS)
+            if write_header:
+                writer.writeheader()
+            writer.writerow(row_data)
 
     return {
         "row": row_data,
@@ -171,13 +177,14 @@ def record_trade_entry(
         "gross_pnl_pts": gross_pts,
         "net_pnl_twd": net_twd,
         "cum_net_pnl_twd": cum_twd,
-        "est_equity_twd": round(initial_capital_twd + cum_twd, 0),
+        "est_equity_twd": None if cum_twd is None else round(initial_capital_twd + cum_twd, 0),
         "initial_capital_twd": initial_capital_twd,
+        "discord_only": log_path is None,
     }
 
 
 def build_trade_record_discord_payload(record: Dict[str, Any]) -> Dict[str, Any]:
-    """Build a Discord embed card summarizing the newly recorded manual trade / note."""
+    """Build a crisp Discord embed card summarizing the manual trade / note."""
     row = record["row"]
     action = row["action"]
     contract_name = record["contract_name"]
@@ -188,6 +195,7 @@ def build_trade_record_discord_payload(record: Dict[str, Any]) -> Dict[str, Any]
     note = row["note"] or "（無備註）"
     cum_twd = record["cum_net_pnl_twd"]
     est_eq = record["est_equity_twd"]
+    discord_only = bool(record.get("discord_only", False))
 
     style_map = {
         "買進做多": ("🟢", 0x2ECC71),
@@ -198,61 +206,60 @@ def build_trade_record_discord_payload(record: Dict[str, Any]) -> Dict[str, Any]
     }
     emoji, color = style_map.get(action, ("📘", 0x3498DB))
 
-    fields = [
-        {"name": "📌 標的與口數", "value": f"**{contract_name}** × `{lots}` 口", "inline": True},
-        {"name": "🕒 交易時間", "value": f"`{row['trade_time']}`", "inline": True},
+    ticket_lines = [
+        f"📌 **{contract_name} × `{lots}` 口** ｜ `{row['trade_time']}`",
+        "━━━━━━━━━━━━━━━━━━━━",
     ]
-
     if order_p:
-        fields.append({"name": "💰 下單價格", "value": f"**`{float(order_p):,.1f}`**", "inline": True})
+        ticket_lines.append(f"💰 **下單價格**：`{float(order_p):,.1f}`")
     if stop_p:
-        fields.append({"name": "🛑 停損價格", "value": f"**`{float(stop_p):,.1f}`**", "inline": True})
+        ticket_lines.append(f"🛑 **停損價格**：`{float(stop_p):,.1f}`")
     if exit_p:
-        fields.append({"name": "🏁 平倉價格", "value": f"**`{float(exit_p):,.1f}`**", "inline": True})
-
+        ticket_lines.append(f"🏁 **平倉價格**：`{float(exit_p):,.1f}`")
     if record["net_pnl_twd"] is not None:
         pnl_twd = record["net_pnl_twd"]
         pnl_pts = record["gross_pnl_pts"]
         pnl_emoji = "📈" if pnl_twd >= 0 else "📉"
-        fields.append(
-            {
-                "name": f"{pnl_emoji} 本筆結算損益",
-                "value": f"**`{pnl_twd:+,.0f}` 元**（`{pnl_pts:+.1f}` 點，已扣手續費/稅 `{row['fee_tax_twd']}` 元）",
-                "inline": False,
-            }
+        ticket_lines.append(
+            f"{pnl_emoji} **本筆淨損益**：`{pnl_twd:+,.0f}` 元（`{pnl_pts:+.1f}` 點，已扣費稅 `{row['fee_tax_twd']}` 元）"
         )
+    if cum_twd is not None and est_eq is not None:
+        ticket_lines.append(f"💼 **累積淨損益**：`{cum_twd:+,.0f}` 元（30萬估計權益 `{est_eq:,.0f}` 元）")
+    ticket_lines.append("━━━━━━━━━━━━━━━━━━━━")
 
-    fields.append(
-        {
-            "name": "💼 實單累積績效",
-            "value": f"累積淨損益：**`{cum_twd:+,.0f}` 元** ｜ 估計權益（30萬起算）：**`{est_eq:,.0f}` 元**",
-            "inline": False,
-        }
-    )
-    fields.append({"name": "📝 交易備註 / 訊息紀錄", "value": note, "inline": False})
+    fields = [{"name": "📝 交易備註 / 訊息紀錄", "value": note, "inline": False}]
 
-    headline_parts = [f"**【TXF 實單交易紀錄 #{row['trade_id']}】{emoji} {action}｜{contract_name} {lots}口**"]
+    tag = f"#{row['trade_id']} " if row.get("trade_id") else ""
     price_line = []
     if order_p:
-        price_line.append(f"下單價 `{float(order_p):,.1f}`")
+        price_line.append(f"下單 `{float(order_p):,.0f}`")
     if stop_p:
-        price_line.append(f"停損價 `{float(stop_p):,.1f}`")
+        price_line.append(f"停損 `{float(stop_p):,.0f}`")
     if exit_p:
-        price_line.append(f"平倉價 `{float(exit_p):,.1f}`")
+        price_line.append(f"平倉 `{float(exit_p):,.0f}`")
     if record["net_pnl_twd"] is not None:
-        price_line.append(f"損益 `{record['net_pnl_twd']:+,.0f}` 元")
+        price_line.append(f"淨損益 `{record['net_pnl_twd']:+,.0f}` 元")
+
+    top_line = f"{emoji} **【實單紀錄 {tag}{action}】{contract_name} {lots}口**"
     if price_line:
-        headline_parts.append("> " + " ｜ ".join(price_line))
+        top_line += " ｜ " + " / ".join(price_line)
+
+    footer_text = (
+        "僅推播至私密 Discord 頻道，不寫入公開 Repo"
+        if discord_only
+        else "已保存至本機 logs/my_trades.csv"
+    )
 
     return {
         "username": "TXF 實單交易紀錄簿",
-        "content": "\n".join(headline_parts),
+        "content": top_line,
         "embeds": [
             {
-                "title": f"{emoji} 實單紀錄 #{row['trade_id']}：{action}",
+                "title": f"{emoji} 實單紀錄 {tag}：{action}",
+                "description": "\n".join(ticket_lines),
                 "color": color,
                 "fields": fields,
-                "footer": {"text": "已自動保存至 logs/my_trades.csv"},
+                "footer": {"text": footer_text},
             }
         ],
     }
@@ -265,27 +272,29 @@ def _opt_float(val: str) -> Optional[float]:
 
 
 def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="手動輸入台指期實單交易紀錄與筆記，並同步寫入 CSV / 推播 Discord")
+    parser = argparse.ArgumentParser(description="手動輸入台指期實單交易紀錄與筆記，僅推播至私密 Discord（或選擇寫入本機 CSV）")
     parser.add_argument("--action", required=True, choices=list(VALID_ACTIONS), help="動作類型")
     parser.add_argument("--contract-type", default="TMF", choices=list(CONTRACT_SPECS.keys()), help="商品 (TMF/MTX/TXF)")
     parser.add_argument("--lots", type=int, default=1, help="口數 (預設 1)")
-    parser.add_argument("--order-price", default="", help="下單進場價（平倉時留空可自動帶入上一筆未平倉進場價）")
+    parser.add_argument("--order-price", default="", help="下單進場價")
     parser.add_argument("--stop-loss-price", default="", help="停損價（開倉時留空自動以 1%% 計算）")
     parser.add_argument("--exit-price", default="", help="平倉成交價（平倉時填寫）")
     parser.add_argument("--stop-loss-pct", type=float, default=float(os.getenv("STOP_LOSS_PCT", "0.01")), help="預設停損比例")
     parser.add_argument("--fee-tax-twd", default="", help="來回手續費＋期交稅 (台幣，留空採預設值)")
     parser.add_argument("--trade-time", default="", help="成交時間 (例如 2026-12-07 09:30，留空自動帶入目前台灣時間)")
     parser.add_argument("--note", default="", help="交易備註或訊息紀錄")
-    parser.add_argument("--log-file", default="logs/my_trades.csv", help="實單紀錄 CSV 路徑")
-    parser.add_argument("--notify-discord", action="store_true", help="同步推播交易紀錄卡片到 Discord")
+    parser.add_argument("--log-file", default="logs/my_trades.csv", help="本機實單紀錄 CSV 路徑")
+    parser.add_argument("--no-file", action="store_true", help="僅推播 Discord，不寫入 CSV 檔案（公開 Repo 必開）")
+    parser.add_argument("--notify-discord", action="store_true", help="同步推播交易紀錄卡片到私密 Discord")
     parser.add_argument("--dry-run", action="store_true", help="印出結果與 Discord JSON，不實際發送 Webhook")
     return parser.parse_args(argv)
 
 
 def main(argv: Optional[List[str]] = None) -> int:
     args = parse_args(argv)
+    log_path = None if args.no_file else Path(args.log_file)
     record = record_trade_entry(
-        log_path=Path(args.log_file),
+        log_path=log_path,
         action=args.action,
         contract_type=args.contract_type,
         lots=args.lots,
@@ -298,7 +307,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         note=args.note,
     )
     payload = build_trade_record_discord_payload(record)
-    print(f"Recorded trade #{record['row']['trade_id']} to {args.log_file}: {record['row']}")
+    if args.no_file:
+        print("Prepared private Discord-only trade record (not written to repository).")
+    else:
+        print(f"Recorded trade #{record['row']['trade_id']} to {args.log_file}.")
 
     if args.dry_run:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
@@ -307,10 +319,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.notify_discord:
         webhook_url = os.getenv("DISCORD_WEBHOOK_URL", "").strip()
         if not webhook_url:
-            print("WARNING: DISCORD_WEBHOOK_URL not set; skipping Discord push.", file=sys.stderr)
-            return 0
+            print("ERROR: DISCORD_WEBHOOK_URL not set.", file=sys.stderr)
+            return 1
         send_discord_webhook(webhook_url, payload)
-        print("Trade record card sent to Discord.")
+        print("Trade record card sent to private Discord channel.")
 
     return 0
 
